@@ -960,7 +960,9 @@ public partial class ScrollPresenter : ContentPresenter, IScrollable, IScrollAnc
         try
         {
             _compositionUpdate = true;
-            SetCurrentValue(OffsetProperty, offset);
+            // A coerced property remembers its original value. Don't let an old anchor
+            // resurface when a filtered list grows again before the next frame.
+            SetCurrentValue(OffsetProperty, ScrollViewer.CoerceOffset(this, offset));
 
             if (_interactionTracker is not null)
             {

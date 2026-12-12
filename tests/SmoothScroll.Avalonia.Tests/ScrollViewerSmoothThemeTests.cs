@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -95,6 +96,53 @@ public sealed class ScrollViewerSmoothThemeTests
         var pixels = new byte[framebuffer.RowBytes * framebuffer.Size.Height];
         Marshal.Copy(framebuffer.Address, pixels, 0, pixels.Length);
         return pixels;
+    }
+
+    [AvaloniaFact]
+    public void FilterResetKeepsVirtualizedItemsInTheVisibleViewport()
+    {
+        var source = Enumerable.Range(0, 200).ToArray();
+        var items = new ItemsControl
+        {
+            ItemsSource = source,
+            ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel()),
+            ItemTemplate = new FuncDataTemplate<int>((i, _) =>
+                new Border { Height = 48, Background = i == 0 ? Brushes.Lime : Brushes.Blue })
+        };
+        var view = new ScrollViewer { Content = items, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        var window = new Window { Width = 320, Height = 240, Content = view, Background = Brushes.Black };
+        var viewport = default(Rect);
+        items.EffectiveViewportChanged += (_, e) => viewport = e.EffectiveViewport;
+        try
+        {
+            window.Show();
+            Render(window);
+            var presenter = Assert.IsType<ScrollViewerPresenter>(view.Presenter);
+            using var initial = window.GetLastRenderedFrame()!;
+            var expectedPixels = ReadPixels(initial);
+            view.Offset = new Vector(0, 4800);
+            Render(window);
+            Assert.Equal(view.Offset.Y, viewport.Y);
+            Assert.Null(items.ContainerFromIndex(0));
+
+            // Both layouts can run before the compositor acknowledges the smaller extent.
+            items.ItemsSource = Array.Empty<int>();
+            window.UpdateLayout();
+            Assert.Equal(default, view.Offset);
+            items.ItemsSource = source;
+            window.UpdateLayout();
+            using var frame = window.CaptureRenderedFrame()!;
+
+            Assert.Equal(default, view.Offset);
+            Assert.Equal(view.Offset, presenter.Offset);
+            Assert.Equal(view.Offset.Y, viewport.Y);
+            Assert.NotNull(items.ContainerFromIndex(0));
+            Assert.Equal(expectedPixels, ReadPixels(frame));
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     [AvaloniaFact]
