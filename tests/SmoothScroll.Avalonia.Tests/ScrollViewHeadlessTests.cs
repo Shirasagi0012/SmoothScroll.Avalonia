@@ -103,10 +103,14 @@ public sealed class ScrollViewHeadlessTests
             AssertVectorEqual(expectedOffset, view.Offset);
             AssertVectorEqual(expectedOffset, presenter.Offset);
 
+            var states = new List<ScrollingInteractionState>();
+            view.StateChanged += (_, _) => states.Add(view.State);
+            view.ScrollTo(default, isAnimated: true);
             for (var i = 0; i < 3; i++)
             {
                 navigationHost.Content = new Border();
                 Render(window);
+                Assert.Empty(states);
                 navigationHost.Content = view;
                 window.UpdateLayout();
                 // Commit and draw the first frame without pumping the lower-priority Loaded event.
@@ -578,8 +582,10 @@ public sealed class ScrollViewHeadlessTests
         host.View.ZoomStarting += (_, args) => zoomStarting = args;
         host.View.ZoomCompleted += (_, args) => zoomCompleted = args;
 
+        host.View.Offset = new Vector(40, 20);
         host.View.Offset = new Vector(90, 70);
         _ = host.Render();
+        host.View.ZoomFactor = 1.25;
         host.View.ZoomFactor = 1.5;
         _ = host.Render();
 
@@ -589,6 +595,29 @@ public sealed class ScrollViewHeadlessTests
         Assert.Equal(ScrollChangeSource.Programmatic, zoomStarting?.ChangeSource);
         Assert.Equal(zoomStarting?.CorrelationId, zoomCompleted?.CorrelationId);
         Assert.Equal(ScrollingOperationResult.Completed, zoomCompleted?.Result);
+    }
+
+    [AvaloniaFact]
+    public void RepeatedImmediateTargetsCompleteWithTheLatestRequestId()
+    {
+        using var host = new ScrollViewHost(new Size(400, 300), new Size(800, 600));
+        ScrollingScrollCompletedEventArgs? scroll = null;
+        ScrollingZoomCompletedEventArgs? zoom = null;
+        host.View.ScrollCompleted += (_, args) => scroll = args;
+        host.View.ZoomCompleted += (_, args) => zoom = args;
+
+        var target = new Vector(100, 50);
+        host.View.ScrollTo(target, isAnimated: false);
+        var scrollId = host.View.ScrollTo(target, isAnimated: false);
+        _ = host.Render();
+        Assert.Equal(scrollId, scroll?.CorrelationId);
+        Assert.Equal(target, scroll?.FinalOffset);
+
+        host.View.ZoomTo(2, isAnimated: false);
+        var zoomId = host.View.ZoomTo(2, isAnimated: false);
+        _ = host.Render();
+        Assert.Equal(zoomId, zoom?.CorrelationId);
+        Assert.Equal(2, zoom?.FinalZoomFactor);
     }
 
     [AvaloniaFact]
@@ -631,8 +660,11 @@ public sealed class ScrollViewHeadlessTests
         Assert.Contains(ScrollingInteractionState.Idle, states);
     }
 
-    [AvaloniaFact]
-    public void NewAnimatedScrollInterruptsThePreviousScrollOperation()
+    [AvaloniaTheory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void NewScrollInterruptsThePreviousScrollOperation(bool animateFirst, bool animateSecond)
     {
         using var host = new ScrollViewHost(
             new Size(800, 600),
@@ -640,11 +672,12 @@ public sealed class ScrollViewHeadlessTests
         var completions = new List<ScrollingScrollCompletedEventArgs>();
         host.View.ScrollCompleted += (_, args) => completions.Add(args);
 
-        var firstId = host.View.ScrollTo(new Vector(700, 500), isAnimated: true);
+        var firstId = host.View.ScrollTo(new Vector(700, 500), animateFirst);
         Assert.Empty(completions);
-        var secondId = host.View.ScrollTo(new Vector(100, 200), isAnimated: true);
+        var secondId = host.View.ScrollTo(new Vector(100, 200), animateSecond);
 
-        for (var i = 0; i < 50; i++)
+        _ = host.Render();
+        for (var i = 0; animateSecond && completions.Count < 2 && i < 50; i++)
         {
             Thread.Sleep(10);
             _ = host.Render();
@@ -655,6 +688,7 @@ public sealed class ScrollViewHeadlessTests
         Assert.Equal(ScrollingOperationResult.Interrupted, completions[0].Result);
         Assert.Equal(secondId, completions[1].CorrelationId);
         Assert.Equal(ScrollingOperationResult.Completed, completions[1].Result);
+        Assert.Equal(new Vector(100, 200), completions[1].FinalOffset);
     }
 
     [AvaloniaFact]
@@ -1066,6 +1100,29 @@ public sealed class ScrollViewHeadlessTests
         Assert.NotNull(animationArgs);
         Assert.Equal(default, animationArgs.StartingPosition);
         AssertVectorEqual(new Vector(400, 380), animationArgs.EndPosition);
+
+        // A visible target must cancel the queued animation even before its first frame.
+        Assert.False(presenter.BringDescendantIntoView(presenter.Child!, new Rect(0, 0, 20, 20)));
+        _ = host.Render();
+        Assert.Equal(ScrollingInteractionState.Idle, host.View.State);
+        AssertVectorEqual(default, host.View.Offset);
+    }
+
+    [AvaloniaFact]
+    public void VisibleTargetCancellationDoesNotInterruptTheNextRequest()
+    {
+        using var host = new BringIntoViewHost();
+        var presenter = Assert.IsType<ScrollPresenter>(host.View.Presenter);
+        host.Target.BringIntoView();
+        Assert.False(presenter.BringDescendantIntoView(presenter.Child!, new Rect(0, 0, 20, 20)));
+
+        ScrollingScrollCompletedEventArgs? completion = null;
+        host.View.ScrollCompleted += (_, args) => completion = args;
+        var id = host.View.ScrollTo(new Vector(50, 30), isAnimated: false);
+        _ = host.Render();
+        Assert.Equal(id, completion?.CorrelationId);
+        Assert.Equal(ScrollingOperationResult.Completed, completion?.Result);
+        Assert.Equal(new Vector(50, 30), completion?.FinalOffset);
     }
 
     [AvaloniaFact]
@@ -1260,6 +1317,26 @@ public sealed class ScrollViewHeadlessTests
         host.Window.MouseWheel(center, new Vector(0, 1), RawInputModifiers.Control);
         _ = host.Render();
         Assert.Equal(Math.Sqrt(1.2), host.View.ZoomFactor, 3);
+    }
+
+    [AvaloniaFact]
+    public void DragZoomDoesNotRequireAnEnabledPanAxis()
+    {
+        using var host = new ScrollViewHost(new Size(400, 300), new Size(800, 600), view =>
+        {
+            view.HorizontalScrollMode = view.VerticalScrollMode = ScrollMode.Disabled;
+            view.IsZoomEnabled = true;
+            view.IsScrollInertiaEnabled = false;
+            view.GestureBindings[new ScrollGesture(ScrollInputGesture.MouseLeftDrag)] = ScrollGestureAction.Zoom;
+        });
+
+        host.Window.MouseDown(new Point(200, 150), MouseButton.Left);
+        host.Window.MouseMove(new Point(200, 130), RawInputModifiers.LeftMouseButton);
+        host.Window.MouseMove(new Point(200, 100), RawInputModifiers.LeftMouseButton);
+        host.Window.MouseUp(new Point(200, 100), MouseButton.Left);
+        _ = host.Render();
+        Assert.True(host.View.ZoomFactor > 1);
+        Assert.Equal(default, host.View.Offset);
     }
 
     [AvaloniaFact]

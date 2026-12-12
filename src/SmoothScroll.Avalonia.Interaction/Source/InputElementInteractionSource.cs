@@ -392,7 +392,7 @@ public sealed class InputElementInteractionSource : IDisposable
         }
         else
         {
-            if (!ApplyTranslation(delta, _activeDragAction))
+            if (!ApplyTranslation(delta))
                 return;
             TrackVelocity(e.Timestamp, position - _pressedPosition);
         }
@@ -401,20 +401,18 @@ public sealed class InputElementInteractionSource : IDisposable
         e.Handled = true;
     }
 
-    private bool ApplyTranslation(Vector pointerDelta, ScrollGestureAction action)
+    private Vector SelectDragAxes(Vector value) => _activeDragAction switch
     {
-        var delta = action switch
-        {
-            ScrollGestureAction.Pan => pointerDelta,
-            ScrollGestureAction.AutoScroll when ShouldAutoScrollVertically =>
-                pointerDelta.WithX(0),
-            ScrollGestureAction.AutoScroll when PositionXSourceMode is not InteractionSourceMode.Disabled =>
-                pointerDelta.WithY(0),
-            ScrollGestureAction.HorizontalScroll => pointerDelta.WithY(0),
-            ScrollGestureAction.VerticalScroll => pointerDelta.WithX(0),
-            _ => default
-        };
+        ScrollGestureAction.Pan => value,
+        ScrollGestureAction.AutoScroll when ShouldAutoScrollVertically => value.WithX(0),
+        ScrollGestureAction.AutoScroll or ScrollGestureAction.HorizontalScroll => value.WithY(0),
+        ScrollGestureAction.VerticalScroll => value.WithX(0),
+        _ => default
+    };
 
+    private bool ApplyTranslation(Vector pointerDelta)
+    {
+        var delta = SelectDragAxes(pointerDelta);
         if (PositionXSourceMode is InteractionSourceMode.Disabled)
             delta = delta.WithX(0);
         if (PositionYSourceMode is InteractionSourceMode.Disabled)
@@ -434,8 +432,8 @@ public sealed class InputElementInteractionSource : IDisposable
 
     private Vector SelectTranslationForMode(Vector translation, InteractionSourceMode mode) =>
         new(
-            PositionXSourceMode is var xMode && xMode == mode ? translation.X : 0,
-            PositionYSourceMode is var yMode && yMode == mode ? translation.Y : 0);
+            PositionXSourceMode == mode ? translation.X : 0,
+            PositionYSourceMode == mode ? translation.Y : 0);
 
     private void TrackVelocity(ulong timestamp, Vector position)
     {
@@ -485,22 +483,7 @@ public sealed class InputElementInteractionSource : IDisposable
         var velocity = _velocityTracker?.GetFlingVelocity().PixelsPerSecond ?? Vector.Zero;
         if (velocity == default)
             velocity = _lastTrackedVelocity;
-        velocity = _activeDragAction switch
-        {
-            ScrollGestureAction.Pan => velocity,
-            ScrollGestureAction.AutoScroll when ShouldAutoScrollVertically =>
-                velocity.WithX(0),
-            ScrollGestureAction.AutoScroll when PositionXSourceMode is not InteractionSourceMode.Disabled =>
-                velocity.WithY(0),
-            ScrollGestureAction.HorizontalScroll => velocity.WithY(0),
-            ScrollGestureAction.VerticalScroll => velocity.WithX(0),
-            _ => default
-        };
-
-        if (PositionXSourceMode is not InteractionSourceMode.EnabledWithInertia)
-            velocity = velocity.WithX(0);
-        if (PositionYSourceMode is not InteractionSourceMode.EnabledWithInertia)
-            velocity = velocity.WithY(0);
+        velocity = SelectTranslationForMode(SelectDragAxes(velocity), InteractionSourceMode.EnabledWithInertia);
 
         var includeScaleVelocity = _hasScaleInput
                                    && ScaleSourceMode is InteractionSourceMode.EnabledWithInertia;
@@ -588,6 +571,9 @@ public sealed class InputElementInteractionSource : IDisposable
 
     private bool ShouldStartManipulation(Vector delta, PointerType pointerType)
     {
+        if (_activeDragAction is ScrollGestureAction.Zoom)
+            return pointerType is PointerType.Mouse || Math.Abs(delta.Y) >= _manipulationStartDistance;
+
         if (!IsTranslationEnabled)
             return false;
 

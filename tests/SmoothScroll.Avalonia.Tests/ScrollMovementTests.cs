@@ -142,20 +142,22 @@ public sealed class ScrollMovementTests
     }
 
     [AvaloniaFact]
-    public void NoOpConsumerMatchesBaselineDirectWheelAndAbsolutePositions()
+    public void NoOpConsumerMatchesBaselineWheelPositions()
     {
         using var host = new Host();
-        var baseline = host.Compositor.CreateInteractionTracker(null);
+        using var baseline = host.Compositor.CreateInteractionTracker(null);
         baseline.MaxPosition = new Vector3D(0, 100, 0);
         var consumer = new Participant(0, 0);
         host.Tracker.ConfigureVerticalScroll(new Factory(consumer));
-        foreach (var delta in new[] { 30.0, -10, 200, -300, 50 })
+        double[] deltas = [30, -10, 200, -300, 50];
+        foreach (var delta in deltas)
         {
             host.Tracker.ApplyWheelDelta(new Vector(0, delta), false);
             baseline.ApplyWheelDelta(new Vector(0, delta), false);
             host.Render();
             Assert.Equal(baseline.Position, host.Tracker.Position);
         }
+        Assert.Equal(deltas, consumer.Results.Select(result => result.Requested));
         Assert.All(consumer.Results, result => Assert.Equal(ScrollMovementSource.Wheel, result.Source));
     }
 

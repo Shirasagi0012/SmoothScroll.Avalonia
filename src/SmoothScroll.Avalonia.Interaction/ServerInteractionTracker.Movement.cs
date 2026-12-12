@@ -39,7 +39,9 @@ internal partial class ServerInteractionTracker
     private void CancelScroll()
     {
         _participantFrameClock?.Stop();
-        State.CancelMovement();
+        _participantFrameClock = null;
+        if (State is not IdleState)
+            State.CancelMovement();
         _movementParticipant?.OnCancelled();
     }
 
@@ -53,8 +55,7 @@ internal partial class ServerInteractionTracker
         if (interrupt || wasSettling) _movementParticipant?.OnCancelled();
     }
 
-    internal void DispatchToUI(Action callback) =>
-        PostToClient(client => { if (!client.IsDisposed) callback(); });
+    internal void DispatchToUI(Action callback) => PostToClient(_ => callback());
 
     internal void NotifyScrollIdle(ScrollMovementSource source)
     {
