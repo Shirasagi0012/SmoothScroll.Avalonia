@@ -317,7 +317,7 @@ public sealed class ScrollParticipantIntegrationTests
     [AvaloniaFact]
     public void SealedNativePresenterAttachmentDetachesAndReattachesAcrossVisualLifetime()
     {
-        var view = new ScrollViewer { Content = new Border { Height = 1000 } };
+        var view = new ScrollViewer();
         var navigationHost = new ContentControl { Content = view };
         var window = new Window { Width = 240, Height = 160, Content = navigationHost };
         try
@@ -338,6 +338,9 @@ public sealed class ScrollParticipantIntegrationTests
                     detached++;
                 });
             });
+            Assert.Equal(0, attached);
+            view.Content = new Border { Height = 1000 };
+            Render(window);
             Assert.Equal(1, attached);
             navigationHost.Content = null;
             Render(window);

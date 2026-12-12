@@ -110,11 +110,13 @@ internal sealed class IdleState : InteractionTrackerState
             value = _interactionTracker.ClampPosition(value);
         }
 
-        _interactionTracker.SetPosition(value, requestId);
+        // A later request can repeat a target before the UI receives the first result.
+        // Idle requests have no state transition to acknowledge the newer request ID.
+        _interactionTracker.SetPosition(value, requestId, forceNotify: true);
     }
 
     internal override void TryUpdateScale(double scale, Vector3D centerPoint, int requestId) =>
-        _interactionTracker.SetScale(scale, centerPoint, requestId);
+        _interactionTracker.SetScale(scale, centerPoint, requestId, forceNotify: true);
 
     internal override void ReceiveBoundsUpdate()
     {

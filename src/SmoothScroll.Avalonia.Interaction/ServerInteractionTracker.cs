@@ -63,10 +63,14 @@ internal partial class ServerInteractionTracker : IDisposable
             _movementParticipant?.OnPositionChanged(newPosition.Y);
     }
 
-    internal void SetScale(double newScale, Vector3D centerPoint, int requestId)
+    internal void SetScale(double newScale, Vector3D centerPoint, int requestId, bool forceNotify = false)
     {
         if (MathUtilities.AreClose(Scale, newScale))
+        {
+            if (forceNotify)
+                NotifyValuesChanged(Position, Scale, requestId);
             return;
+        }
 
         var scaleRatio = newScale / Scale;
         var currentPosition = Position;
@@ -176,7 +180,12 @@ internal partial class ServerInteractionTracker : IDisposable
     }
 
     private static void DispatchToClient(InteractionTracker client, Action<InteractionTracker> action) =>
-        Dispatcher.UIThread.Post(() => action(client), DispatcherPriority.Render);
+        Dispatcher.UIThread.Post(() =>
+        {
+            // The presenter can detach while a batch of notifications is still queued.
+            if (!client.IsDisposed)
+                action(client);
+        }, DispatcherPriority.Render);
 
     [Conditional("INTERACTION_TRACKER_TRACE")]
     private static void WriteStateTransition(int count, string previousState, string newState)

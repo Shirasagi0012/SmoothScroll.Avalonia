@@ -247,12 +247,19 @@ public sealed class ScrollViewerSmoothThemeTests
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             Content = new Border { Width = 1400, Height = 300 }
         };
+        var outer = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            IsScrollInertiaEnabled = false,
+            Content = new StackPanel { Children = { view, new Border { Height = 500 } } }
+        };
         var window = new Window
         {
             Width = 700,
             Height = 500,
             WindowDecorations = WindowDecorations.None,
-            Content = view
+            Content = outer
         };
 
         try
@@ -272,6 +279,15 @@ public sealed class ScrollViewerSmoothThemeTests
 
             Assert.True(view.Offset.X > 0);
             Assert.Equal(0, view.Offset.Y, 3);
+            Assert.Equal(default, outer.Offset);
+
+            // At the horizontal boundary the original vertical wheel belongs to the parent.
+            view.Offset = view.ScrollBarMaximum;
+            Render(window);
+            window.MouseWheel(new Point(350, 250), new Vector(0, -1));
+            Render(window);
+            Assert.Equal(view.ScrollBarMaximum, view.Offset);
+            Assert.True(outer.Offset.Y > 0);
         }
         finally
         {

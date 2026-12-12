@@ -24,8 +24,12 @@ public sealed class ScrollMovementRegressionTests
         var participant = new Participant();
         if (attachParticipant)
             host.Tracker.ConfigureVerticalScroll(new Factory(participant));
-        host.Tracker.TryUpdatePosition(new Vector3D(10, 20, 0));
+        var requestId = host.Tracker.TryUpdatePosition(new Vector3D(10, 20, 0));
         host.Render();
+        Assert.Equal(0, host.Owner.IdleCount);
+        var update = Assert.Single(host.Owner.Values);
+        Assert.Equal(requestId, update.RequestId);
+        Assert.False(update.IsUserInitiated);
         host.Owner.Values.Clear();
         switch (state)
         {
@@ -46,7 +50,9 @@ public sealed class ScrollMovementRegressionTests
         host.Render();
 
         Assert.Equal(new Vector3D(15, 27, 0), host.Tracker.Position);
-        Assert.Equal(new Vector3D(15, 27, 0), Assert.Single(host.Owner.Values).Position);
+        var wheel = Assert.Single(host.Owner.Values);
+        Assert.True(wheel.IsUserInitiated);
+        Assert.Equal(new Vector3D(15, 27, 0), wheel.Position);
         if (attachParticipant)
         {
             var result = Assert.Single(participant.Results);
@@ -134,6 +140,8 @@ public sealed class ScrollMovementRegressionTests
         });
         await host.Compositor.RequestCommitAsync();
         var actual = await samples.Task;
+        host.Render();
+        Assert.Contains(host.Owner.Values, change => change.RequestId == 0 && !change.IsUserInitiated);
         if (elastic)
         {
             AssertVector(new Vector3D(99.87393143655592, -10.255555555555555, 0), actual[0].Position);
@@ -179,8 +187,9 @@ public sealed class ScrollMovementRegressionTests
     {
         internal List<InteractionTrackerValuesChangedArgs> Values { get; } = [];
         internal List<InteractionTrackerInertiaStateEnteredArgs> Inertias { get; } = [];
+        internal int IdleCount { get; private set; }
         public void ValuesChanged(InteractionTracker sender, InteractionTrackerValuesChangedArgs args) => Values.Add(args);
-        public void IdleStateEntered(InteractionTracker sender, InteractionTrackerIdleStateEnteredArgs args) { }
+        public void IdleStateEntered(InteractionTracker sender, InteractionTrackerIdleStateEnteredArgs args) => IdleCount++;
         public void InteractingStateEntered(InteractionTracker sender, InteractionTrackerInteractingStateEnteredArgs args) { }
         public void InertiaStateEntered(InteractionTracker sender, InteractionTrackerInertiaStateEnteredArgs args) => Inertias.Add(args);
         public void CustomAnimationStateEntered(InteractionTracker sender, InteractionTrackerCustomAnimationStateEnteredArgs args) { }
